@@ -299,10 +299,32 @@ int candidateCount[AXIS_COUNT] = {0};
 uint16_t expectedTicks[PCA_CHANNELS];   // what each channel should hold
 uint16_t readbackTicks[PCA_CHANNELS];   // what it last held when read
 
-char lineBuf[MAX_LINE_LENGTH + 1];
-int lineLen = 0;
-bool lineOverflow = false;
-unsigned long lastCharTime = 0;
+// Two links, each with its own line buffer (bytes from two ports must never mix in one line):
+//   Serial  = UART0, GPIO1 TX0 / GPIO3 RX0, also the USB port (the PC toolkit)
+//   Serial2 = UART2, GPIO17 TX2 / GPIO16 RX2 (the ELIOS MaixCAM2, its UART4: A21 TX -> RX2, TX2 -> A22)
+// Only one of them should drive the arm at a time.
+const int LINK2_RX_PIN = 16;
+const int LINK2_TX_PIN = 17;
+struct LineIn {
+  char buf[MAX_LINE_LENGTH + 1];
+  int len = 0;
+  bool overflow = false;
+  unsigned long lastChar = 0;
+};
+LineIn usbIn, link2In;
+
+// Every report (BOOT, STAT, two-way replies) goes out on both links.
+class BothLinks : public Print {
+ public:
+  size_t write(uint8_t c) override {
+    Serial.write(c);
+    return Serial2.write(c);
+  }
+  size_t write(const uint8_t *b, size_t n) override {
+    Serial.write(b, n);
+    return Serial2.write(b, n);
+  }
+} Out;
 
 unsigned long lastMotionMs = 0;
 unsigned long lastVerifyMs = 0;
@@ -771,7 +793,7 @@ static void printStat() {
     }
     n += snprintf(buf + n, sizeof(buf) - n, "%.1f%s", usToAngle(ticks * US_PER_TICK), sep);
   }
-  Serial.println(buf);
+  Out.println(buf);
 }
 
 // ---------- checksums ----------
@@ -797,7 +819,7 @@ static int hexDigit(char c) {
 static void sendFramed(const char *text) {
   char buf[MAX_LINE_LENGTH + 8];
   snprintf(buf, sizeof(buf), "%s,%02X", text, crc8(text, strlen(text)));
-  Serial.println(buf);
+  Out.println(buf);
 }
 
 // A final answer: kept, so a repeat of the same SEQ gets it again.
@@ -1192,32 +1214,37 @@ static bool processLine(char *line, int len) {
   return true;
 }
 
-static void readSerial(unsigned long now) {
-  while (Serial.available()) {
-    char c = Serial.read();
-    lastCharTime = now;
+static void readLink(Stream &port, LineIn &in, unsigned long now) {
+  while (port.available()) {
+    char c = port.read();
+    in.lastChar = now;
     if (c == '\n' || c == '\r') {
-      if (lineOverflow) {
+      if (in.overflow) {
         countBad++;
-      } else if (lineLen > 0) {
-        if (processLine(lineBuf, lineLen)) countRx++;
+      } else if (in.len > 0) {
+        if (processLine(in.buf, in.len)) countRx++;
         else countBad++;
       }
-      lineLen = 0;
-      lineOverflow = false;
-    } else if (lineLen < MAX_LINE_LENGTH) {
-      lineBuf[lineLen++] = c;
+      in.len = 0;
+      in.overflow = false;
+    } else if (in.len < MAX_LINE_LENGTH) {
+      in.buf[in.len++] = c;
     } else {
-      lineOverflow = true;
+      in.overflow = true;
     }
   }
 
   // Half a line is not a command: "90,9" could be the start of "90,90,...".
-  if ((lineLen > 0 || lineOverflow) && now - lastCharTime >= LINE_TIMEOUT_MS) {
+  if ((in.len > 0 || in.overflow) && now - in.lastChar >= LINE_TIMEOUT_MS) {
     countBad++;
-    lineLen = 0;
-    lineOverflow = false;
+    in.len = 0;
+    in.overflow = false;
   }
+}
+
+static void readSerial(unsigned long now) {
+  readLink(Serial, usbIn, now);
+  readLink(Serial2, link2In, now);
 }
 
 // ---------- setup / loop ----------
@@ -1225,8 +1252,10 @@ static void readSerial(unsigned long now) {
 void setup() {
   Serial.setTxBufferSize(256);   // reports must queue, not stall the control loop
   Serial.begin(SERIAL_BAUD);
-  Serial.print("BOOT reason=");
-  Serial.println(resetReasonName());
+  Serial2.setTxBufferSize(256);
+  Serial2.begin(SERIAL_BAUD, SERIAL_8N1, LINK2_RX_PIN, LINK2_TX_PIN);
+  Out.print("BOOT reason=");
+  Out.println(resetReasonName());
 
   // Base driver off before anything else.
   pinMode(BASE_EN_PIN, OUTPUT);
@@ -1243,7 +1272,7 @@ void setup() {
     baseStepper->setAcceleration((int32_t)lroundf(BASE_ACCEL_DEG_PER_SEC2 * BASE_STEPS_PER_DEG));
     baseStepper->setCurrentPosition(0);           // = BASE_POWERUP_ANGLE
   } else {
-    Serial.println("ERROR base stepper: could not claim BASE_STEP_PIN, base will not move");
+    Out.println("ERROR base stepper: could not claim BASE_STEP_PIN, base will not move");
   }
 
   for (int ch = 0; ch < PCA_CHANNELS; ch++) {
@@ -1267,16 +1296,16 @@ void setup() {
   delay(10);
   pcaWriteAllChannels();
 
-  Serial.println("Ready (ESP32+PCA9685+TMC2208, stream + two-way). Stream format: Gripper,WristYaw,WristPitch,ArmB,ArmA,Base,CRC8");
-  Serial.println("Arm A -> PCA 1, mirrored on PCA 2 | Base -> TMC2208 stepper");
-  Serial.print("Base: ");
-  Serial.print(BASE_STEPS_PER_DEG, 3);
-  Serial.print(" steps/deg, step count 0 = ");
-  Serial.print(BASE_POWERUP_ANGLE, 1);
-  Serial.println(" deg");
-  Serial.print("Speed Control: stream per axis with acceleration limit; two-way ");
-  Serial.print(MAX_SPEED_DEG_PER_SEC);
-  Serial.println(" deg/sec");
+  Out.println("Ready (ESP32+PCA9685+TMC2208, stream + two-way). Stream format: Gripper,WristYaw,WristPitch,ArmB,ArmA,Base,CRC8");
+  Out.println("Arm A -> PCA 1, mirrored on PCA 2 | Base -> TMC2208 stepper");
+  Out.print("Base: ");
+  Out.print(BASE_STEPS_PER_DEG, 3);
+  Out.print(" steps/deg, step count 0 = ");
+  Out.print(BASE_POWERUP_ANGLE, 1);
+  Out.println(" deg");
+  Out.print("Speed Control: stream per axis with acceleration limit; two-way ");
+  Out.print(MAX_SPEED_DEG_PER_SEC);
+  Out.println(" deg/sec");
 }
 
 void loop() {
