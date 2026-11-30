@@ -135,7 +135,7 @@ const float BASE_POWERUP_ANGLE = 90.0f; // where the base must be at power-up, i
 // and an acceleration the motor and the base's inertia can manage without
 // missing steps. Lower BASE_ACCEL if the base skips; raise it if it lags.
 const float BASE_FOLLOW_SPEED_FACTOR = 1.5f;
-const float BASE_ACCEL_DEG_PER_SEC2 = 600.0f;
+const float BASE_ACCEL_DEG_PER_SEC2 = 200.0f;  // was 600: the NEMA17 slipped turning the base to the bins (ELIOS #159)
 
 static_assert(BASE_MICROSTEPS == 2 || BASE_MICROSTEPS == 4 || BASE_MICROSTEPS == 8 || BASE_MICROSTEPS == 16,
               "TMC2208 standalone mode supports 2, 4, 8 or 16 microsteps");
@@ -191,7 +191,7 @@ const float MAX_SPEED_DEG_PER_SEC = 60.0f;
 // oscillates at the end of a move; raise them if it lags too far behind the sim.
 //                                                    Grip   Yaw  Pitch  ArmB  ArmA  Base
 const float AXIS_MAX_SPEED_DEG_PER_SEC[AXIS_COUNT]  = {  90,   45,   45,   30,   30,   40 };
-const float AXIS_MAX_ACCEL_DEG_PER_SEC2[AXIS_COUNT] = { 300,  120,  120,   60,   60,   90 };
+const float AXIS_MAX_ACCEL_DEG_PER_SEC2[AXIS_COUNT] = { 300,  120,  120,   60,   60,   60 };  // Base was 90 (ELIOS #159)
 
 // Anti-backlash approach: every move ends travelling in the axis's APPROACH_DIR
 // (+1 = increasing servo angle, -1 = decreasing, 0 = off), so the gear slack is always
