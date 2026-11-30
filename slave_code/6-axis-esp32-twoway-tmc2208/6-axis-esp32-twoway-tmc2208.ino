@@ -47,7 +47,8 @@
  *   "F0,F1,F2,F3,F4,F5,CC\n"       any of these also ends two-way motion until the next H
  *    F0 Gripper | F1 Wrist Yaw | F2 Wrist Pitch | F3 Arm B | F4 Arm A (mirrored pair) | F5 Base
  *    Fn  degrees -36..216 with at most one decimal; empty field = release servo.
- *        F5 (Base) takes -90..270: 180 either way of its power-up 90. The cable can't
+ *        F5 (Base) takes -120..300: 180 either way of its power-up 90, plus 30 for the ELIOS
+ *        camera centring after a slip (the count runs ahead of the real angle). The cable can't
  *        take more, so the base never turns continuously.
  *        0..180 is the standard 500-2500 us. The rest exists so an axis offset can
  *        carry a joint's range past it, for servos that physically travel further.
@@ -176,9 +177,11 @@ const int SERVO_MAX_US = 2500;
 const int ANGLE_LIMIT_MIN = -36;
 const int ANGLE_LIMIT_MAX = 216;
 
-// The stepper base: 180 either way of BASE_POWERUP_ANGLE, never further (cable).
-const int BASE_ANGLE_MIN = -90;
-const int BASE_ANGLE_MAX = 270;
+// The stepper base: 180 either way of BASE_POWERUP_ANGLE (cable), plus 30 that only the ELIOS
+// MaixCAM2's tag centring uses: when the NEMA17 slips the step count runs ahead of the real angle,
+// and centring stops on the bin's tag, so the real angle stays inside 180 (ELIOS #159).
+const int BASE_ANGLE_MIN = -120;
+const int BASE_ANGLE_MAX = 300;
 
 // Two-way moves: top servo speed of the planned path, which already starts and stops
 // smoothly. Keep in step with MAX_SERVO_SPEED in hil_toolkit/waypoint.py.
